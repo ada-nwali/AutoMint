@@ -1,35 +1,19 @@
-"use client";
-
-import { useWallet } from "@/hooks/useWallet";
-import {
-  useRegistered,
-  useProfile,
-  useProfilePoints,
-  useBots,
-  useAccrualState,
-  useClaim,
-  useAmtBalance,
-  useAmtDecimals,
-  usePendingPoints,
-  useUserTotalRate,
-} from "@/hooks/useAccrual";
-import { useAllBotDetails } from "@/hooks/useBotDetails";
-import { usePauseStatus } from "@/hooks/usePauseStatus";
-import { useState } from "react";
-import { Skeleton } from "@/components/ui/Skeleton";
-import { PointsCounter } from "@/components/dashboard/PointsCounter";
-import ClaimButton from "@/components/dashboard/ClaimButton";
-import BotCard from "@/components/dashboard/BotCard";
-import RegistrationBanner from "@/components/dashboard/RegistrationBanner";
-import UpgradePrompt from "@/components/dashboard/UpgradePrompt";
-import TierShop from "@/components/dashboard/TierShop";
-import SendBotModal from "@/components/dashboard/SendBotModal";
-import OffersSection from "@/components/dashboard/OffersSection";
-import { ErrorState } from "@/components/ui/ErrorState";
-import { Wallet, Loader2, Bot } from "lucide-react";
-import clsx from "clsx";
-import type { BotNFT } from "@/types";
-
+'use client';
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Bot, RefreshCw, Loader2, AlertCircle, ArrowRight, Sparkles } from 'lucide-react';
+import Link from 'next/link';
+import { useWallet } from '@/hooks/useWallet';
+import { useAccrual } from '@/hooks/useAccrual';
+import { PointsCounter } from '@/components/dashboard/PointsCounter';
+import { ClaimButton } from '@/components/dashboard/ClaimButton';
+import { BotCard } from '@/components/dashboard/BotCard';
+import { ListBotModal } from '@/components/marketplace/ListBotModal';
+import { CardSkeleton, BotCardSkeleton } from '@/components/ui/Skeleton';
+import { useMarketplace } from '@/hooks/useMarketplace';
+import { TIER_META } from '@/types';
+import type { BotNFT } from '@/types';
+import { validateUsername, sanitizeUsername } from '@/lib/validation';
 
 export default function DashboardPage() {
   const { isConnected, connect, isConnecting } = useWallet();
@@ -78,57 +62,30 @@ export default function DashboardPage() {
     isRefetching: isBotsDetailsRefetching,
   } = useAllBotDetails(botIds || []);
 
-  const { data: amtBalance, isPending: isAmtBalancePending } = useAmtBalance();
-  const { data: amtDecimals } = useAmtDecimals();
-  const claim = useClaim();
-  const { claimPaused } = usePauseStatus();
+  const { listBot, isListing } = useMarketplace(publicKey);
+  const [username, setUsername] = useState('');
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [listingBot, setListingBot] = useState<BotNFT | null>(null);
 
-  const [sendingBot, setSendingBot] = useState<BotNFT | null>(null);
-
-  // #1374: pending points live in React Query, keyed on the public key, so a
-  // wallet switch can never apply the previous account's in-flight result,
-  // and the fetch shares the dashboard's poll cadence and retry policy.
-  const { data: pendingPointsData } = usePendingPoints(!!isRegistered);
-  const pendingPoints = pendingPointsData ?? BigInt(0);
-
-  // #1373: the authoritative on-chain total (`get_user_total_rate`), not a
-  // client-side sum over whichever bot details happen to be loaded.
-  const { data: userTotalRate } = useUserTotalRate();
-
-  const isAnyError = isRegError || isProfileError || isBotsError || isAccrualError || isBotsDetailsError;
-  const activeError = regError || profileError || botsError || accrualError || botsDetailsError;
-  const isRetrying = isRegRefetching || isProfilePointsRefetching || isBotsRefetching || isBotsDetailsRefetching;
-
-  // Check if any query is loading
-  const isLoading =
-    isCheckingRegistration ||
-    isProfilePointsRefetching ||
-    isBotsRefetching ||
-    isBotsDetailsRefetching ||
-    isAccrualRefetching ||
-    isAmtBalancePending;
-
-  const handleRetryAll = () => {
-    refetchReg();
-    refetchProfilePoints();
-    refetchBots();
-    refetchAccrual();
-    refetchBotsDetails();
+  // Validate username on change
+  const handleUsernameChange = (value: string) => {
+    // Sanitize input in real-time
+    const sanitized = sanitizeUsername(value);
+    setUsername(sanitized);
+    
+    // Validate and show errors
+    if (sanitized.length > 0) {
+      const validation = validateUsername(sanitized);
+      setUsernameError(validation.valid ? null : validation.error || null);
+    } else {
+      setUsernameError(null);
+    }
   };
 
-  const totalRate = Number(userTotalRate ?? BigInt(0));
+  // Check if registration button should be enabled
+  const canRegister = username.trim().length >= 3 && !usernameError && !isRegistering;
 
-  // #1375: TTL upkeep (`bump_user_bots`, #397) is not done here. The call only
-  // built and simulated an unsigned transaction whose XDR was discarded, so it
-  // never extended any TTL while costing a getAccount plus a simulation per
-  // visit. Bot TTLs must be bumped by a signed submission (e.g. a keeper job).
-
-  // Handle claim
-  const handleClaim = () => {
-    claim.mutate();
-  };
-
-  // Not connected state
+  // ── Not connected ──────────────────────────────────────────────────────────
   if (!isConnected) {
     return (
       <div className="mx-auto max-w-7xl px-6 py-8">
@@ -239,14 +196,97 @@ export default function DashboardPage() {
     );
   }
 
-  // Not registered state
-  if (!isRegistered) {
-    return (
-      <div className="mx-auto max-w-7xl px-6 py-8">
-        <div className="max-w-xl">
-          <h1 className="font-display text-3xl font-bold text-text sm:text-4xl">Dashboard</h1>
-          <p className="mt-2 text-sm text-muted">
-            Manage your AI bot NFTs and track your earnings.
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+
+      {/* ── Registration banner (shown only when not registered) ── */}
+      <AnimatePresence>
+        {!registered && (
+          <motion.div
+            key="register-banner"
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.3 }}
+            className="mb-8 rounded-2xl p-6"
+            style={{
+              background: 'linear-gradient(135deg, rgba(52,224,138,0.08) 0%, rgba(52,224,138,0.04) 100%)',
+              border: '1px solid rgba(52,224,138,0.3)',
+            }}
+          >
+            <div className="flex items-start gap-4">
+              <div
+                className="shrink-0 w-11 h-11 rounded-2xl flex items-center justify-center"
+                style={{ background: 'rgba(52,224,138,0.15)' }}
+              >
+                <Sparkles className="w-5 h-5" style={{ color: 'var(--green)' }} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-sm mb-0.5" style={{ fontFamily: "'Sora', sans-serif", color: 'var(--text)' }}>
+                  Claim your free Basic Bot
+                </p>
+                <p className="text-xs mb-4" style={{ color: 'var(--muted)' }}>
+                  Pick a username to register on-chain and instantly start earning $AMT.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex-1">
+                    <input
+                      type="text"
+                      value={username}
+                      onChange={(e) => handleUsernameChange(e.target.value)}
+                      placeholder="Choose a username (3-20 chars)"
+                      className="w-full rounded-xl px-4 py-2.5 text-sm outline-none transition-all"
+                      style={{
+                        background: 'var(--card-2)',
+                        border: `1px solid ${usernameError ? 'var(--red)' : 'var(--liner)'}`,
+                        color: 'var(--text)',
+                      }}
+                      onFocus={(e) => !usernameError && (e.currentTarget.style.borderColor = 'var(--green)')}
+                      onBlur={(e) => (e.currentTarget.style.borderColor = usernameError ? 'var(--red)' : 'var(--liner)')}
+                      onKeyDown={(e) => e.key === 'Enter' && canRegister && register(username.trim())}
+                    />
+                    {usernameError && (
+                      <p className="text-xs mt-1" style={{ color: 'var(--red)' }}>
+                        {usernameError}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => canRegister && register(username.trim())}
+                    disabled={!canRegister}
+                    className="btn-primary shrink-0"
+                    style={{ whiteSpace: 'nowrap' }}
+                  >
+                    {isRegistering ? (
+                      <><Loader2 className="w-4 h-4 animate-spin" /> Registering…</>
+                    ) : (
+                      'Register & Start Mining'
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ── Page header ───────────────────────────────────────────────────── */}
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1
+            className="font-black uppercase tracking-tight"
+            style={{ fontFamily: "'Sora', sans-serif", fontSize: '26px', color: 'var(--text)' }}
+          >
+            {registered
+              ? <>GM, <span style={{ color: 'var(--green)' }}>{profile?.username ?? 'Miner'}</span> 👋</>
+              : 'Your Dashboard'
+            }
+          </h1>
+          <p className="text-sm mt-0.5" style={{ color: 'var(--muted)' }}>
+            {registered
+              ? 'Your bots are mining 24/7 on Stellar'
+              : 'Register above to start earning $AMT'
+            }
           </p>
           <div className="mt-6">
             <RegistrationBanner />

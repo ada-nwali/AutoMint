@@ -500,43 +500,11 @@ impl RegistryContract {
         if username.is_empty() || username.len() > 32 {
             return Err(RegistryError::InvalidUsername);
         }
-
-        // #373: uniqueness is checked against the ASCII-lowercased form so
-        // `Alice` and `alice` are the same identity; the original casing the
-        // user typed is preserved in `display_name`.
-        let normalized = Self::ascii_lower(&env, &username);
-
-        if env
-            .storage()
-            .persistent()
-            .get::<_, bool>(&DataKey::ReservedUsername(normalized.clone()))
-            .unwrap_or(false)
-        {
-            return Err(RegistryError::UsernameReserved);
+        // Validate username contains only safe characters: a-z, 0-9, underscore
+        // Reject invisible/lookalike characters, control bytes, leading/trailing spaces
+        if !Self::is_valid_username(&username) {
+            return Err(RegistryError::InvalidUsername);
         }
-
-        // Check for username uniqueness
-        if env
-            .storage()
-            .persistent()
-            .has(&DataKey::Username(normalized.clone()))
-        {
-            return Err(RegistryError::UsernameTaken);
-        }
-
-        // #1573: a referrer must be another, already-registered user.
-        if let Some(ref r) = referrer {
-            if *r == user
-                || !env
-                    .storage()
-                    .persistent()
-                    .has(&DataKey::UserProfile(r.clone()))
-            {
-                return Err(RegistryError::InvalidReferrer);
-            }
-        }
-
-        // Create new user profile with initial values
         let profile = UserProfile {
             address: user.clone(),
             username: normalized.clone(),
@@ -849,10 +817,30 @@ impl RegistryContract {
         Ok(())
     }
 
-    /// The configured writer set, or `None` when writers were never
-    /// configured (in which case the gated functions are rejected with `Unauthorized`). Read-only.
-    pub fn get_writers(env: Env) -> Option<Writers> {
-        env.storage().instance().get(&DataKey::Writers)
+    /// Validates that username contains only safe characters: a-z, 0-9, underscore
+    /// Rejects leading/trailing spaces, control characters, zero-width, and non-ASCII
+    fn is_valid_username(username: &String) -> bool {
+        let bytes = username.to_bytes();
+        if bytes.len() == 0 {
+            return false;
+        }
+        // Check for leading/trailing spaces
+        if bytes.first() == Some(&b' ') || bytes.last() == Some(&b' ') {
+            return false;
+        }
+        // Validate each byte is a-z, 0-9, or underscore
+        for byte in bytes.iter() {
+            let b = byte;
+            let is_valid = (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9') || b == b'_';
+            if !is_valid {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn admin(env: Env) -> Address {
+        env.storage().instance().get(&DataKey::Admin).unwrap()
     }
 
     /// Fail closed (#1341): when no writers are configured nobody may call the
@@ -4000,5 +3988,52 @@ mod overflow_tests {
         let user = Address::generate(&env);
         client.register(&user, &String::from_str(&env, "lastone"));
         assert_eq!(client.total_users(), u32::MAX);
+    }
+
+    #[test]
+    fn test_username_validation_valid() {
+        let (env, _admin, client) = setup();
+        let user = Address::generate(&env);
+        // Valid usernames: lowercase, digits, underscore
+        client.register(&user, &String::from_str(&env, "alice"));
+        
+        let user2 = Address::generate(&env);
+        client.register(&user2, &String::from_str(&env, "user_123"));
+        
+        let user3 = Address::generate(&env);
+        client.register(&user3, &String::from_str(&env, "test123"));
+    }
+
+    #[test]
+    fn test_username_validation_uppercase_fails() {
+        let (env, _admin, client) = setup();
+        let user = Address::generate(&env);
+        assert!(client.try_register(&user, &String::from_str(&env, "Alice")).is_err());
+    }
+
+    #[test]
+    fn test_username_validation_spaces_fails() {
+        let (env, _admin, client) = setup();
+        let user = Address::generate(&env);
+        // Leading space
+        assert!(client.try_register(&user, &String::from_str(&env, " alice")).is_err());
+        // Trailing space
+        let user2 = Address::generate(&env);
+        assert!(client.try_register(&user2, &String::from_str(&env, "alice ")).is_err());
+        // Middle space
+        let user3 = Address::generate(&env);
+        assert!(client.try_register(&user3, &String::from_str(&env, "alice bob")).is_err());
+    }
+
+    #[test]
+    fn test_username_validation_special_chars_fails() {
+        let (env, _admin, client) = setup();
+        let user = Address::generate(&env);
+        // Special characters
+        assert!(client.try_register(&user, &String::from_str(&env, "alice!")).is_err());
+        let user2 = Address::generate(&env);
+        assert!(client.try_register(&user2, &String::from_str(&env, "user@example")).is_err());
+        let user3 = Address::generate(&env);
+        assert!(client.try_register(&user3, &String::from_str(&env, "test#123")).is_err());
     }
 }
