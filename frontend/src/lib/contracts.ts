@@ -1010,6 +1010,74 @@ export async function isRegistered(userAddress: string): Promise<boolean> {
 }
 
 /**
+ * Get the total number of registered users from the registry contract.
+ * Read-only simulation of the registry's `total_users` method.
+ *
+ * Errors propagate to the caller. A null/undefined return is not a valid
+ * contract response and is treated as an error rather than silently
+ * returned as 0.
+ */
+export async function getTotalUsers(sourceAddress?: string): Promise<number> {
+  const result = await simulateContractCall<number | bigint>(
+    CONTRACT_ADDRESSES.registry,
+    "total_users",
+    [],
+    defaultSource(sourceAddress)
+  );
+  if (result === null || result === undefined) {
+    throw new Error("total_users returned no value");
+  }
+  return Number(result);
+}
+
+/**
+ * Register a user in the registry contract.
+ * State-changing — returns an XDR for the wallet to sign.
+ */
+export async function registerUser(userAddress: string, username: string): Promise<string> {
+  // Validate username before submitting to contract (#1454)
+  const { validateUsername } = await import('./validation');
+  const validation = validateUsername(username);
+  if (!validation.valid) {
+    throw new Error(`Invalid username: ${validation.error}`);
+  }
+  
+  return buildTxXdr(
+    CONTRACT_ADDRESSES.registry,
+    "register",
+    [
+      nativeToScVal(userAddress, { type: "address" }),
+      nativeToScVal(username, { type: "string" }),
+    ],
+    userAddress
+  );
+}
+
+/**
+ * Mint a basic bot from the bot_nft contract.
+ */
+export async function mintBasicBot(userAddress: string): Promise<string> {
+  return buildTxXdr(
+    CONTRACT_ADDRESSES.botNft,
+    "mint_basic",
+    [nativeToScVal(userAddress, { type: "address" })],
+    userAddress
+  );
+}
+
+/**
+ * Bump storage TTL for a specific bot (permissionless, #397).
+ * Extends the bot's persistent storage retention window.
+ */
+export async function bumpBot(botId: bigint, sourceAddress?: string): Promise<string> {
+  const source = defaultSource(sourceAddress);
+  return buildTxXdr(
+    CONTRACT_ADDRESSES.botNft,
+    "bump_bot",
+    [nativeToScVal(botId, { type: "u64" })],
+    source
+  );
+}
 
 /**
  * Bump storage TTL for all bots belonging to a user (permissionless, #397).

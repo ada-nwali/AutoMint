@@ -1,25 +1,9 @@
-import { useCallback, useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { requestAccess, getAddress, getNetwork } from "@stellar/freighter-api";
-import { toast } from "sonner";
-import {
-  useWalletStore,
-  selectStatus,
-  selectPublicKey,
-  selectNetwork,
-  selectNetworkMismatch,
-  selectError,
-  selectSetConnecting,
-  selectSetConnected,
-  selectSetNetworkMismatch,
-  selectSetError,
-  selectDisconnect,
-  selectWasConnected,
-  selectClearPersistedSession,
-} from "@/store/walletStore";
-import { STELLAR_NETWORK_PASSPHRASE } from "@/lib/constants";
-import { qk, DASHBOARD_POLL_MS } from "@/lib/queryKeys";
-import { errorAnalyticsProps, useAnalytics } from "@/lib/analytics";
+'use client';
+import { useCallback, useEffect } from 'react';
+import { toast } from 'sonner';
+import { connectFreighter } from '@/lib/stellar';
+import { useWalletStore } from '@/store/walletStore';
+import { FREIGHTER_DOWNLOAD } from '@/lib/constants';
 
 const FREIGHTER_DOWNLOAD_URL = "https://freighter.app";
 
@@ -305,6 +289,30 @@ export function useWallet() {
       window.removeEventListener("focus", checkWalletState);
     };
   }, [status, setConnected, setNetworkMismatch, queryClient]);
+
+  // Listen for Freighter account and network changes
+  useEffect(() => {
+    if (typeof window === 'undefined' || !store.publicKey) return;
+
+    const handleAccountChanged = () => {
+      toast.info('Wallet account changed. Please reconnect.', { duration: 5000 });
+      store.disconnect();
+    };
+
+    const handleNetworkChanged = () => {
+      toast.info('Network changed. Please reconnect your wallet.', { duration: 5000 });
+      store.disconnect();
+    };
+
+    // Freighter emits events when account or network changes
+    window.addEventListener('freighter:accountChanged', handleAccountChanged);
+    window.addEventListener('freighter:networkChanged', handleNetworkChanged);
+
+    return () => {
+      window.removeEventListener('freighter:accountChanged', handleAccountChanged);
+      window.removeEventListener('freighter:networkChanged', handleNetworkChanged);
+    };
+  }, [store, store.publicKey]);
 
   return {
     status,

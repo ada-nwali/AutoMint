@@ -1,25 +1,16 @@
-"use client";
+'use client';
+import { motion } from 'framer-motion';
+import { Trophy, Medal, Bot } from 'lucide-react';
+import Link from 'next/link';
+import { truncateAddress } from '@/lib/stellar';
+import { formatPoints } from '@/types';
+import { LeaderboardRowSkeleton } from '@/components/ui/Skeleton';
+import type { UserProfile } from '@/types';
 
-import React from "react";
-import { motion } from "framer-motion";
-import clsx from "clsx";
-import { formatPoints, type AccrualState, type UserProfile } from "@/types";
-import type { UserRank } from "@/lib/contracts";
-import { truncateAddress, fullAddressTitle, fullAddressAriaLabel } from "@/lib/truncateAddress";
-
-/**
- * A leaderboard row: exactly the profile the registry returns, plus the
- * 1-based position it occupies.
- *
- * Deliberately built on `UserProfile` rather than restating its fields.
- * The previous hand-written shape declared `points: number`, which forced
- * the page to call `Number(profile.points)` on a `u64` and silently lose
- * precision past 2^53, and it made `username` optional and `address`
- * nullable even though the contract always supplies both.
- */
-export interface LeaderboardUser extends UserProfile {
-  /** 1-based position in the ranking. */
-  rank: number;
+interface LeaderboardTableProps {
+  rankings: UserProfile[];
+  currentUserAddress?: string | null;
+  isLoading: boolean;
 }
 
 export interface LeaderboardTableProps {
@@ -82,183 +73,83 @@ function LeaderboardTableComponent({
       : null;
 
   return (
-    <div
-      className="overflow-x-auto rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
-      data-testid="leaderboard-table"
-      role="region"
-      aria-label="Leaderboard rankings, scrollable"
-      tabIndex={0}
-    >
-      <table className="w-full text-left text-sm">
-        <caption className="sr-only">Leaderboard rankings</caption>
-        <thead>
-          <tr className="border-b border-liner text-muted text-xs uppercase tracking-wider">
-            <th scope="col" className="px-2 py-3 sm:px-4">
-              Rank
-            </th>
-            <th scope="col" className="px-2 py-3 sm:px-4">
-              User
-            </th>
-            <th scope="col" className="px-2 py-3 text-right sm:px-4">
-              Points
-            </th>
-            <th scope="col" className="px-2 py-3 sm:px-4">
-              Address
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((user, idx) => {
-            const isCurrentUser =
-              normalizedCurrentAddress !== null &&
-              user.address.toLowerCase() === normalizedCurrentAddress;
-            const rankMeta = RANK_ICON[user.rank];
-            // #373 — prefer the preserved-casing display name; fall back to
-            // the hydrated profile, then the normalized username.
-            const hydrated = profiles?.[user.address];
-            const displayUsername =
-              hydrated?.display_name ||
-              user.display_name ||
-              hydrated?.username ||
-              user.username ||
-              `Trader #${user.rank}`;
+    <div style={{ background: 'var(--card)', borderRadius: '20px', overflow: 'hidden' }}>
+      {rankings.map((user, index) => {
+        const rank = index + 1;
+        const isMe = user.address === currentUserAddress;
 
-            return (
-              <motion.tr
-                key={user.address || user.username || idx}
-                initial={{ opacity: 0, x: -8 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.25, delay: idx * 0.04 }}
-                data-testid={`user-row-${user.rank}`}
-                aria-current={isCurrentUser ? "true" : undefined}
-                className={clsx(
-                  "border-b border-liner transition-colors",
-                  isCurrentUser ? "bg-gold/5 border-l-2 border-l-gold" : "hover:bg-white/[0.02]",
-                )}
-              >
-                {/* Rank — colour and emoji are never the only signal: the
-                    medal glyph is decorative (aria-hidden) with an sr-only
-                    label, and a visible numeric rank sits alongside it so
-                    the position is identifiable in greyscale. */}
-                <td className="px-2 py-3 font-bold sm:px-4">
-                  {rankMeta ? (
-                    <span className={clsx("inline-flex items-center gap-1.5", rankMeta.color)}>
-                      <span aria-hidden="true" className="text-base leading-none">
-                        {rankMeta.icon}
-                      </span>
-                      <span aria-hidden="true" className="text-sm font-bold text-text">
-                        {user.rank}
-                      </span>
-                      <span className="sr-only">{rankMeta.label}</span>
-                    </span>
-                  ) : (
-                    <span className="text-muted">
-                      <span aria-hidden="true">#{user.rank}</span>
-                      <span className="sr-only">Rank {user.rank}</span>
-                    </span>
-                  )}
-                </td>
-
-                {/* Username / display name */}
-                <td className="px-2 py-3 sm:px-4">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={clsx("font-medium", isCurrentUser ? "text-gold" : "text-text")}
-                    >
-                      {displayUsername}
-                    </span>
-                    {isCurrentUser && (
-                      <span className="rounded-full bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gold">
-                        You
-                      </span>
-                    )}
-                  </div>
-                </td>
-
-                {/* Points — formatted straight from the bigint the contract
-                    returned; never narrowed to a JS number. */}
-                <td className="px-2 py-3 text-right font-semibold text-text sm:px-4">
-                  {formatPoints(user.points)}
-                  {accrualStates?.[user.address] && (
-                    <span
-                      className="block text-[10px] font-normal text-muted"
-                      data-testid={`accrual-lifetime-${user.rank}`}
-                    >
-                      {formatPoints(accrualStates[user.address]!.lifetime_points)} lifetime
-                    </span>
-                  )}
-                </td>
-
-                {/* Truncated address */}
-<td className="px-2 py-3 font-mono text-xs text-muted sm:px-4"
-  title={fullAddressTitle(user.address)}
-  aria-label={fullAddressAriaLabel(user.address)}
->
-                    {truncateAddress(user.address)}
-                  </td>
-              </motion.tr>
-            );
-          })}
-        </tbody>
-
-        {pinnedRank && (
-          <tfoot>
-            <tr
-              data-testid="current-user-rank-row"
-              aria-current="true"
-              className="sticky bottom-0 border-t-2 border-gold/40 bg-card shadow-[0_-4px_12px_rgba(0,0,0,0.35)]"
+        return (
+          <Link key={user.address} href={`/user/${user.address}`}>
+            <motion.div
+              initial={{ opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: index * 0.03 }}
+              className="flex items-center gap-4 px-5 py-4 transition-colors cursor-pointer"
+              style={{
+                background: isMe ? 'rgba(52,224,138,0.05)' : 'transparent',
+                borderLeft: isMe ? '2px solid var(--green)' : '2px solid transparent',
+                borderBottom: '1px solid var(--liner)',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = isMe 
+                  ? 'rgba(52,224,138,0.08)' 
+                  : 'rgba(255,255,255,0.03)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = isMe 
+                  ? 'rgba(52,224,138,0.05)' 
+                  : 'transparent';
+              }}
             >
-              {/* Rank — an unranked user is told so in words rather than
-                  being shown a sentinel number. */}
-              <td className="px-2 py-3 font-bold sm:px-4">
-                {pinnedRank.rank === null ? (
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                    Not in top 100
-                    <span className="sr-only">Unranked</span>
-                  </span>
-                ) : (
-                  <span className="text-gold">
-                    <span aria-hidden="true">#{pinnedRank.rank}</span>
-                    <span className="sr-only">You are #{pinnedRank.rank}</span>
-                    <span className="sr-only">Your rank {pinnedRank.rank}</span>
-                  </span>
-                )}
-              </td>
+              {/* Rank */}
+              <div className="w-8 flex justify-center shrink-0">
+                <RankBadge rank={rank} />
+              </div>
 
-              <td className="px-2 py-3 sm:px-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-gold">
-                    {pinnedRank.username || "Your position"}
+              {/* Avatar */}
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-sm font-black shrink-0"
+                style={{
+                  background: `hsl(${(user.address.charCodeAt(0) * 37) % 360}, 40%, 18%)`,
+                  color: `hsl(${(user.address.charCodeAt(0) * 37) % 360}, 60%, 65%)`,
+                  fontFamily: "'Sora', sans-serif",
+                }}
+              >
+                {user.username ? user.username[0].toUpperCase() : '?'}
+              </div>
+
+              {/* Name */}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-sm truncate" style={{ color: 'var(--text)', fontFamily: "'Sora', sans-serif" }}>
+                    {user.username || truncateAddress(user.address)}
                   </span>
-                  <span className="rounded-full bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gold">
-                    You
-                  </span>
-                  {pinnedRank.rank === null ? (
-                    <span className="text-xs text-muted">
-                      Claim points to enter the rankings
-                    </span>
-                  ) : (
-                    pinnedRank.pointsToNextRank !== null && (
-                      <span className="text-xs text-muted">
-                        {formatPoints(pinnedRank.pointsToNextRank)} points to reach #
-                        {pinnedRank.rank - 1}
-                      </span>
-                    )
+                  {isMe && (
+                    <span className="badge badge-green shrink-0" style={{ fontSize: '9px', padding: '2px 7px' }}>You</span>
                   )}
                 </div>
-              </td>
+                <div className="text-xs font-mono" style={{ color: 'var(--muted)', opacity: 0.6 }}>
+                  {truncateAddress(user.address)}
+                </div>
+              </div>
 
-              <td className="px-2 py-3 text-right font-semibold text-text sm:px-4">
-                {formatPoints(pinnedRank.points)}
-              </td>
+              {/* Bots */}
+              <div className="hidden sm:flex items-center gap-1 text-xs shrink-0" style={{ color: 'var(--muted)' }}>
+                <Bot className="w-3 h-3" />
+                {user.botCount}
+              </div>
 
-              <td className="px-2 py-3 font-mono text-xs text-muted sm:px-4">
-                {truncateAddress(pinnedRank.address)}
-              </td>
-            </tr>
-          </tfoot>
-        )}
-      </table>
+              {/* Points */}
+              <div className="text-right shrink-0">
+                <div className="font-black font-mono text-sm" style={{ fontFamily: "'Sora', sans-serif", color: rank <= 3 ? 'var(--gold)' : 'var(--text)' }}>
+                  {formatPoints(user.totalPoints)}
+                </div>
+                <div className="text-xs" style={{ color: 'var(--muted)', opacity: 0.6 }}>pts</div>
+              </div>
+            </motion.div>
+          </Link>
+        );
+      })}
     </div>
   );
 }

@@ -2,8 +2,20 @@
  * Shared TypeScript types for the AutoMint frontend.
  */
 
-export type BotTier = "Basic" | "Bronze" | "Silver" | "Gold" | "Diamond";
-export type Tier = BotTier;
+export type BotTier = 'Basic' | 'Bronze' | 'Silver' | 'Gold' | 'Diamond';
+export type Tier = BotTier; // Alias for convenience
+
+// Tier order for indexing
+export const TIER_ORDER: readonly BotTier[] = ['Basic', 'Bronze', 'Silver', 'Gold', 'Diamond'] as const;
+
+export interface BotNFT {
+  id: bigint;
+  tier: BotTier;
+  owner: string;
+  accrualRate: bigint; // points per hour
+  mintedAt: bigint;
+  name: string;
+}
 
 export interface UserProfile {
   /** Wallet address the profile belongs to. Always present — `parseUserProfile`
@@ -59,20 +71,32 @@ export interface MarketplaceListing {
   expires_at?: bigint | undefined;
 }
 
-export type MarketplaceOfferStatus = "Active" | "Accepted" | "Cancelled";
+// Alias for marketplace listings
+export type MarketplaceListing = Listing;
 
-export interface MarketplaceOffer {
-  id: bigint;
-  buyer: string;
-  bot_id: bigint;
-  amount: bigint;
-  currency: string;
-  created_at: bigint;
-  expires_at: bigint;
-  status: MarketplaceOfferStatus;
+export interface AccrualState {
+  lastClaimTs: bigint;
+  totalClaimedPoints: bigint;
 }
 
-export type Listing = MarketplaceListing;
+// ── Tier information from contracts ───────────────────────────────────────────
+
+export interface TierInfo {
+  tier: BotTier;
+  name: string;
+  rate: bigint;
+  price: bigint;
+}
+
+export interface TierStats {
+  tier: BotTier;
+  volume: bigint;
+  sales: number;
+  lastPrice: bigint;
+  floor: bigint;
+}
+
+// ── UI state types ────────────────────────────────────────────────────────────
 
 export type OfferStatus = "Active" | "Accepted" | "Cancelled";
 
